@@ -8,6 +8,16 @@ assembled from `VehicleComponents`, a small library of reusable vehicle
 subsystems that ships with this demo: suspension, steering, tires, powertrain,
 brakes, and drivers.
 
+## Get this demo
+
+This demo is part of the [DyadDemos](https://github.com/DyadLang/DyadDemos) collection.
+Get it on its own with:
+
+```sh
+git clone https://github.com/DyadLang/SedanDemo.git
+cd SedanDemo
+```
+
 ## The model
 
 `Sedan` is a rear-wheel-drive sedan with a 1550 kg rigid chassis, four
