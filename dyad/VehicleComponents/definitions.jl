@@ -1,7 +1,8 @@
 using LinearAlgebra: dot, cross, I
 using Symbolics: @register_symbolic, @register_derivative
 
-# Keep the primal expression identical to the tire's original square roots.
+# Direct calls match sqrt(a^2 + b^2) bit for bit. Symbolics expands (a*c)^2
+# in the original expression, so the lowered model can differ by rounding.
 norm2(a, b) = sqrt(a^2 + b^2)
 @register_symbolic norm2(a::Real, b::Real)
 
@@ -12,6 +13,7 @@ norm2(a, b) = sqrt(a^2 + b^2)
 # At fixed zero load they vanish identically. Tests cover the composite with
 # both zero and unit blend, not a fictitious derivative of the norm alone.
 function norm2_partial(a, b, i)
+    a, b = float.(promote(a, b))
     n = norm2(a, b)
     iszero(n) && return zero(n)
     return (i == 1 ? a : b) / n
@@ -42,11 +44,15 @@ end
 # The tables are parameters, not unknowns. Interior knots use the right segment
 # (as searchsortedlast does in interp1); the clamped endpoints use slope zero.
 # Preserve interp1's NaN probe behaviour before doing any table lookup.
+# Symbolics does not yet differentiate calls with array arguments, so
+# ODEProblem(...; jac = true) still fails for the engine model with current
+# Symbolics; this rule serves code that applies it argument by argument.
 function interp1_dx(xs, ys, x)
-    isnan(x) && return float(x)
-    (x <= xs[1] || x >= xs[length(xs)]) && return zero(float(x))
+    T = float(promote_type(eltype(xs), eltype(ys), typeof(x)))
+    isnan(x) && return T(x)
+    (x <= xs[1] || x >= xs[length(xs)]) && return zero(T)
     i = searchsortedlast(xs, x)
-    return (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i])
+    return T((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]))
 end
 @register_symbolic interp1_dx(xs::AbstractVector, ys::AbstractVector, x::Real)
 @register_derivative interp1(xs, ys, x) 3 interp1_dx(xs, ys, x)
@@ -100,7 +106,10 @@ end
 # lets the compiler remove the unused seeds. No dual objects or heap buffers.
 # Equality follows the primal branches, except s=0 uses the physical right
 # derivative in the slip magnitude. At the max tie choose 2fm/sm (the first arm).
+# At s=star=ss, s and ss use the left-side convention; the other arguments
+# have the sliding-force partials because both parameter sides meet fs there.
 function tmeasy_force_partial(s, df0, sm, fm, ss, fs, i)
+    s, df0, sm, fm, ss, fs = float.(promote(s, df0, sm, fm, ss, fs))
     ds, dd, dm, df, de, dg = (i == 1), (i == 2), (i == 3), (i == 4), (i == 5), (i == 6)
     if sm > 0
         q = 2fm / sm
@@ -114,7 +123,7 @@ function tmeasy_force_partial(s, df0, sm, fm, ss, fs, i)
         d, ddloc = zero(df0), zero(df0)
     end
     if s >= 0 && d > 0
-        s > ss && return float(dg)
+        s > ss && return oftype(s, dg)
         if s < sm
             p = d * sm / fm - 2
             dp = (ddloc * sm + d * dm) / fm - (p + 2) * df / fm
@@ -130,6 +139,7 @@ function tmeasy_force_partial(s, df0, sm, fm, ss, fs, i)
         offset = (fm - fs) / (a * span)
         doffset = (df - dg) / (a * span) - offset * (da / a + dspan / span)
         star, dstar = sm + offset, dm + doffset
+        s == star == ss && i != 1 && i != 5 && return oftype(s, dg)
         if star <= ss
             if s <= star
                 return df - da * (s - sm)^2 - 2a * (s - sm) * (ds - dm)
@@ -184,6 +194,7 @@ end
 # interval choose the zero (right) branch, matching the primal. At synto0
 # choose the lower branch; for syntoE>synto0 its first derivatives agree.
 function tmeasy_alignment_partial(s, n, z, e, i)
+    s, n, z, e = float.(promote(s, n, z, e))
     ds, dn, dz, de = (i == 1), (i == 2), (i == 3), (i == 4)
     E, dE = e >= z ? (e, de) : (z, dz)
     s >= E && return zero(float(n))
@@ -224,9 +235,10 @@ end
 @register_symbolic sine_step(x::Real, x1::Real, y1::Real, x2::Real, y2::Real)
 
 function sine_step_partial(x, x1, y1, x2, y2, i)
+    x, x1, y1, x2, y2 = float.(promote(x, x1, y1, x2, y2))
     # Endpoints select the clamped branch, as in sine_step; the blend is C1.
-    x <= x1 && return float(i == 3)
-    x >= x2 && return float(i == 5)
+    x <= x1 && return oftype(x, i == 3)
+    x >= x2 && return oftype(x, i == 5)
     r = (x - x1) / (x2 - x1)
     dr = ((i == 1) - (i == 2) - r * ((i == 4) - (i == 2))) / (x2 - x1)
     blend = (1 - cos(π * r)) / 2

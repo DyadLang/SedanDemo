@@ -25,6 +25,8 @@ end
 @testset "norm2 tire composite" begin
     V = NormVC
     oldnorm(a,b) = sqrt(a^2+b^2)
+    # Direct numerical calls preserve bits; Symbolics expands products squared
+    # in the original expression, so lowered models may differ by rounding.
     for a in (0., -0., .3, -2., 1e-180, 1e150, Inf, NaN), b in (0., -.4, 1e-180, Inf)
         @test reinterpret(UInt64,V.norm2(a,b)) == reinterpret(UInt64,oldnorm(a,b))
     end
@@ -37,6 +39,12 @@ end
     @test (@inferred V.norm2_partial(0.,0.,1)) === 0.
     V.norm2_partial(0.,0.,1)
     @test norm_allocated(V.norm2_partial, (0.,0.,1)) == 0
+    for T in (Float32, Float64, BigFloat), (a, b) in ((0., 0.), (.3, -.4)), i in 1:2
+        for args in ((T(a), T(b)), (T(a), Float32(b)), (Float32(a), T(b)))
+            @test (@inferred V.norm2_partial(args..., i)) isa T
+            T == Float64 && @test norm_allocated(V.norm2_partial, (args..., i)) == 0
+        end
+    end
     @variables sx sy q blend
     expression = slip_force_pair(sx,sy,q,blend)
     J = first(Symbolics.build_function(Symbolics.jacobian(expression,[sx,sy]), sx,sy,q,blend; expression=Val(false)))
