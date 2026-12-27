@@ -8,6 +8,8 @@ if get(ENV, "TEST_RENDERING", "false") != "true"
 end
 
 @testset "SedanDemo.jl" begin
+    include("test_vehicle_derivatives.jl")
+    include("test_tire_norm2.jl")
     @testset "vehicles" begin
         include("test_vehicles.jl")
     end
